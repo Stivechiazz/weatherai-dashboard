@@ -1,65 +1,130 @@
-import Image from "next/image";
+import SearchForm from "@/components/SearchForm";
+import CurrentWeather from "@/components/CurrentWeather";
+import ForecastGrid from "@/components/ForecastGrid";
+import AISummary from "@/components/AISummary";
+import UsageCard from "@/components/UsageCard";
 
-export default function Home() {
+import { getWeather, getForecast, getUsage, getGeoLocation } from "@/lib/weather-ai";
+
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0; 
+
+interface PageProps {
+  searchParams: Promise<{ city?: string }>;
+}
+
+export default async function Home({ searchParams }: PageProps) {
+  const params = await searchParams;
+  const cityQuery = params?.city;
+
+  // Global fallbacks (Nairobi)
+  let lat = -1.2921;
+  let lon = 36.8219;
+  let displayCity = "Nairobi";
+
+  
+  if (cityQuery) {
+    try {
+      const geoRes = await fetch(
+        `https://nominatim.openstreetmap.org/search?city=${encodeURIComponent(cityQuery)}&format=json&limit=1`,
+        {
+          headers: { "User-Agent": "WeatherAIDashboard/1.0" },
+          next: { revalidate: 86400 }
+        }
+      );
+      const geoData = await geoRes.json();
+
+      if (geoData && geoData.length > 0) {
+        lat = parseFloat(geoData[0].lat);
+        lon = parseFloat(geoData[0].lon);
+        displayCity = geoData[0].display_name.split(",")[0];
+      } else {
+        displayCity = cityQuery;
+      }
+    } catch (e) {
+      console.error("Geocoding failed:", e);
+      displayCity = cityQuery;
+    }
+  } else {
+    try {
+      const geo = await getGeoLocation();
+      if (geo && geo.location?.lat && geo.location?.lon) {
+        lat = Number(geo.location.lat);
+        lon = Number(geo.location.lon);
+        displayCity = geo.location.timezone?.split("/")[1] || "Nairobi";
+      }
+    } catch (error) {
+      console.error("IP lookup failed:", error);
+    }
+  }
+
+  //  fechh api data payloads
+  let weather = null;
+  let forecastData = null;
+  let usage = null;
+
+  try {
+    const responses = await Promise.allSettled([
+      getWeather(lat, lon),
+      getForecast(lat, lon),
+      getUsage(),
+    ]);
+
+    weather = responses[0].status === "fulfilled" ? responses[0].value : null;
+    forecastData = responses[1].status === "fulfilled" ? responses[1].value : null;
+    usage = responses[2].status === "fulfilled" ? responses[2].value : null;
+  } catch (error) {
+    console.error("Data syncing failed:", error);
+  }
+
+  //  Extract exact values matching raw api structures
+  const currentTemp = weather?.current?.temperature ?? 0;
+  const currentWind = weather?.current?.wind_speed ?? weather?.current?.windSpeed ?? 0;
+  const currentHumidity = weather?.current?.humidity ?? 55; 
+  const currentCondition = weather?.current?.condition ?? `Code ${weather?.current?.condition_code || "Unknown"}`;
+
+  
+  const aiSummaryText = weather?.ai_summary || weather?.aiSummary || "No AI summary available for this region currently.";
+
+  
+  const requestsUsed = usage?.used?.requests ?? usage?.used ?? 0;
+  const requestsRemaining = usage?.remaining?.requests ?? usage?.remaining ?? 866;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main className="container mx-auto p-6">
+      <div className="flex justify-between items-center mb-6">
+        <h1 className="text-3xl font-bold">WeatherAI Dashboard</h1>
+        <span className="text-sm bg-blue-50 text-blue-600 px-3 py-1 rounded-full font-medium border border-blue-100 uppercase tracking-wider">
+          📍 {displayCity.replace("_", " ")} ({lat.toFixed(2)}, {lon.toFixed(2)})
+        </span>
+      </div>
+
+      <SearchForm defaultValue={cityQuery} />
+
+      <div className="mt-6">
+        <CurrentWeather
+          temperature={currentTemp}
+          humidity={currentHumidity}
+          windSpeed={currentWind}
+          condition={currentCondition}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </div>
+
+      <div className="mt-6">
+        <AISummary summary={aiSummaryText} />
+      </div>
+
+      <div className="mt-6">
+        <ForecastGrid forecast={forecastData?.forecast || []} />
+      </div>
+
+      <div className="mt-6">
+        <UsageCard
+          used={requestsUsed}
+          remaining={requestsRemaining}
+        />
+      </div>
+    </main>
   );
 }
